@@ -1,12 +1,12 @@
 import mongoose from 'mongoose';
 
 // Define the connection cache type
-interface MongooseCache {
+type MongooseCache = {
   conn: typeof mongoose | null;
   promise: Promise<typeof mongoose> | null;
-}
+};
 
-// Extend the global namespace to include our mongoose cache
+// Extend the global object to include our mongoose cache
 declare global {
   // eslint-disable-next-line no-var
   var mongoose: MongooseCache | undefined;
@@ -14,16 +14,7 @@ declare global {
 
 const MONGODB_URI = process.env.MONGODB_URI;
 
-// Validate that the MONGODB_URI environment variable is defined
-if (!MONGODB_URI) {
-  throw new Error('Please define the MONGODB_URI environment variable inside .env');
-}
-
-/**
- * Global cache to store the MongoDB connection.
- * In development, Next.js hot-reloading can cause multiple connections,
- * so we cache the connection in the global object to reuse it.
- */
+// Initialize the cache on the global object to persist across hot reloads in development
 // eslint-disable-next-line prefer-const
 let cached: MongooseCache = global.mongoose || { conn: null, promise: null };
 
@@ -33,36 +24,37 @@ if (!global.mongoose) {
 
 /**
  * Establishes a connection to MongoDB using Mongoose.
- * Reuses existing connections to prevent connection pool exhaustion.
- *
- * @returns Promise<typeof mongoose> - The mongoose instance with an active connection
+ * Caches the connection to prevent multiple connections during development hot reloads.
+ * @returns Promise resolving to the Mongoose instance
  */
 async function connectDB(): Promise<typeof mongoose> {
-  // Return cached connection if it exists
+  // Return existing connection if available
   if (cached.conn) {
     return cached.conn;
   }
 
-  // Return in-progress connection promise if it exists
+  // Return existing connection promise if one is in progress
   if (!cached.promise) {
-    const opts = {
-      bufferCommands: false, // Disable mongoose buffering to handle connection failures explicitly
+    // Validate MongoDB URI exists
+    if (!MONGODB_URI) {
+      throw new Error('Please define the MONGODB_URI environment variable inside .env.local');
+    }
+    const options = {
+      bufferCommands: false, // Disable Mongoose buffering
     };
 
-    // Create new connection promise
-    cached.promise = mongoose.connect(MONGODB_URI!, opts).then((mongoose) => {
-      console.log('✅ MongoDB connected successfully');
+    // Create a new connection promise
+    cached.promise = mongoose.connect(MONGODB_URI!, options).then((mongoose) => {
       return mongoose;
     });
   }
 
   try {
-    // Await the connection and cache it
+    // Wait for the connection to establish
     cached.conn = await cached.promise;
   } catch (error) {
-    // Reset the promise on failure so the next call can retry
+    // Reset promise on error to allow retry
     cached.promise = null;
-    console.error('❌ MongoDB connection error:', error);
     throw error;
   }
 
